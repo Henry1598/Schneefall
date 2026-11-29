@@ -4,6 +4,10 @@ PLATTFORM ?= linux
 CXX      ?= g++
 CXXFLAGS ?= -O2 -g -Wall -Wextra
 CXXFLAGS += -std=c++20 -fPIC -Isrc
+# Header-Abhängigkeiten erzeugt der Compiler selbst (build/*.d, unten eingebunden). Die Handlisten an den Regeln
+# reichten nicht: moc_app.o hing nur an app.h, blieb nach Änderungen an schnee.h/einstellungen.h veraltet und las
+# die App-Felder an der alten Stelle -> qBadAlloc in QtDBus bei Fensterliste() (L34, tests/test_abhaengigkeiten.sh).
+CXXFLAGS += -MMD -MP
 # Version: zentral in der Datei VERSION (auch für --version, Steuerfenster, Paket und Installer)
 VERSION := $(strip $(shell cat VERSION))
 CXXFLAGS += -DSCHNEEFALL_VERSION='"$(VERSION)"'
@@ -102,14 +106,15 @@ $(B)/steuerkanal.o: src/plattform/steuerkanal.cpp src/plattform/steuerkanal.h | 
 $(B)/pl_%.o: src/plattform/$(PLATTFORM)/%.cpp $(PLAT_H) src/schnee.h | $(B)
 	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) $(LSQ_CFLAGS) -c $< -o $@
 
-$(B)/moc_dbusdienst.cpp: src/plattform/linux/dbusdienst.h | $(B)
-	$(MOC) $< -o $@
+$(B)/moc_dbusdienst.cpp: src/plattform/linux/dbusdienst.h Makefile | $(B)
+	$(MOC) -f plattform/linux/dbusdienst.h $< -o $@
 
 $(B)/pl_moc_dbusdienst.o: $(B)/moc_dbusdienst.cpp
 	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) -c $< -o $@
 
-$(B)/moc_app.cpp: src/app.h | $(B)
-	$(MOC) $< -o $@
+# moc -f: Einbindung über -Isrc statt ../src/…, damit die .d-Dateien dieselben Pfade (src/…) nennen
+$(B)/moc_app.cpp: src/app.h Makefile | $(B)
+	$(MOC) -f app.h $< -o $@
 
 $(B)/%.o: src/%.cpp src/app.h src/overlay.h src/steuerfenster.h src/schnee.h src/einstellungen.h src/kristall.h src/deckenform.h src/flockenbild.h src/bildtakt.h src/klang.h src/raeumdienst.h src/raeumszene.h src/fahrzeugbild.h src/ansicht3d.h src/sprueche.h src/blasen.h src/fahrzeugmodell.h src/statistik.h src/version.h VERSION $(PLAT_H) | $(B)
 	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) -c $< -o $@
@@ -281,9 +286,17 @@ test: $(patsubst %,$(B)/%$(EXE),$(TESTS)) $(patsubst %,$(B)/%$(EXE),$(BACKEND_TE
 	@./$(B)/schneefall$(EXE) --diagnose-pfade | tr -d '\r' | grep -q '^programmordner=.' && echo "PASS: --diagnose-pfade"
 	@set -e; for t in $(TESTS) $(BACKEND_TESTS); do QT_QPA_PLATFORM=offscreen ./$(B)/$$t$(EXE); done
 	@bash pakete/windows/test_gplwaechter.sh > /dev/null && echo "PASS: GPL-Wächter (pakete/windows/test_gplwaechter.sh)"
+	@MAKE="$(MAKE)" bash tests/test_abhaengigkeiten.sh B=$(B)
 ifeq ($(PLATTFORM),linux)
 	node tests/test_kwin.js
 endif
+
+# Testprogramme (für tests/test_abhaengigkeiten.sh)
+zeige-testziele:
+	@echo $(patsubst %,$(B)/%$(EXE),$(TESTS) $(BACKEND_TESTS)) $(B)/schneefall$(EXE)
+
+test-abhaengigkeiten: $(patsubst %,$(B)/%$(EXE),$(TESTS)) $(patsubst %,$(B)/%$(EXE),$(BACKEND_TESTS)) $(B)/schneefall$(EXE)
+	MAKE="$(MAKE)" bash tests/test_abhaengigkeiten.sh B=$(B)
 
 # KWin-Skript installieren/aktualisieren und in kwinrc einschalten (ohne KWin-Neustart)
 kwin-skript:
@@ -298,7 +311,7 @@ clean:
 paket:
 	bash pakete/windows/paket.sh
 
-.PHONY: paket test-plattform test-statistik test-sprueche test-bildtakt szenenprobe test-raeumdienst klangprobe test-klang all test kwin-skript install clean
+.PHONY: paket test-plattform test-statistik test-sprueche test-bildtakt szenenprobe test-raeumdienst klangprobe test-klang all test kwin-skript install clean zeige-testziele test-abhaengigkeiten
 
 # Befehl schneefall-umschalten und Desktop-Starter für den aktuellen Benutzer
 install: all
@@ -325,3 +338,14 @@ $(B)/test_sprueche$(EXE): tests/test_sprueche.cpp $(B)/test_sprueche.moc $(B)/sp
 
 test-sprueche: $(B)/test_sprueche$(EXE)
 	QT_QPA_PLATFORM=offscreen ./$(B)/test_sprueche
+
+# vom Compiler erzeugte Header-Abhängigkeiten (-MMD -MP)
+-include $(wildcard $(B)/*.d)
+# Übergang: ältere Build-Ordner haben noch keine .d-Dateien; solche Objekte und direkt aus .cpp gebauten
+# Testprogramme gelten als veraltet und werden einmal neu übersetzt (danach führt der Compiler die Liste)
+OHNE_DEP := $(foreach z,$(wildcard $(B)/*.o) $(wildcard $(patsubst %,$(B)/%$(EXE),$(TESTS) $(BACKEND_TESTS))),$(if $(wildcard $(basename $(z)).d),,$(z)))
+ifneq ($(strip $(OHNE_DEP)),)
+$(OHNE_DEP): ERZWINGEN
+endif
+ERZWINGEN:
+.PHONY: ERZWINGEN
