@@ -342,8 +342,10 @@ test-sprueche: $(B)/test_sprueche$(EXE)
 # vom Compiler erzeugte Header-Abhängigkeiten (-MMD -MP)
 -include $(wildcard $(B)/*.d)
 # Übergang: ältere Build-Ordner haben noch keine .d-Dateien; solche Objekte und direkt aus .cpp gebauten
-# Testprogramme gelten als veraltet und werden einmal neu übersetzt (danach führt der Compiler die Liste)
-OHNE_DEP := $(foreach z,$(wildcard $(B)/*.o) $(wildcard $(patsubst %,$(B)/%$(EXE),$(TESTS) $(BACKEND_TESTS))),$(if $(wildcard $(basename $(z)).d),,$(z)))
+# Testprogramme gelten als veraltet und werden einmal neu übersetzt (danach führt der Compiler die Liste).
+# Ausgenommen: von windres gebaute Ressourcen-Objekte (*_rc.o) bekommen nie eine .d-Datei und würden sonst bei
+# jedem Lauf neu gebaut (Endlos-Neubau unter Windows, make -q in tests/test_abhaengigkeiten.sh schlüge fehl).
+OHNE_DEP := $(foreach z,$(filter-out %_rc.o,$(wildcard $(B)/*.o)) $(wildcard $(patsubst %,$(B)/%$(EXE),$(TESTS) $(BACKEND_TESTS))),$(if $(wildcard $(basename $(z)).d),,$(z)))
 ifneq ($(strip $(OHNE_DEP)),)
 $(OHNE_DEP): ERZWINGEN
 endif
