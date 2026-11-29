@@ -1,4 +1,8 @@
 build*/
+# ausdrücklich (L34): ASan-/Prüf-Builds, auch wenn build*/ sie schon abdeckt
+build-asan/
+build-pruef/
+build-l34/
 graphify-out/
 *.o
 bau*/
